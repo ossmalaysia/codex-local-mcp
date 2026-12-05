@@ -101,8 +101,15 @@ pub fn configure(cmd: &mut Command, install: &Path, settings: &Settings) -> Resu
 }
 /// Unset when empty: the service then offers no projects and any model.
 fn coding(cmd: &mut Command, settings: &Settings) -> Result<()> {
-    for (key, value) in crate::projects::env(&settings.projects, &settings.allowed_models)? {
+    for (key, value) in crate::projects::env(
+        &settings.projects,
+        &settings.allowed_orgs,
+        &settings.allowed_models,
+    )? {
         cmd.env(key, value);
+    }
+    if !settings.allowed_orgs.is_empty() {
+        cmd.env("CODEX_REPOS_ROOT", crate::settings::repos_root()?);
     }
     Ok(())
 }
@@ -526,6 +533,29 @@ mod tests {
         };
         assert_eq!(get("CODEX_PROJECTS"), r#"{"web":{"path":"C:/src/web"}}"#);
         assert_eq!(get("CODEX_ALLOWED_MODELS"), "gpt-5.1-codex,o4-mini");
+        assert!(
+            !vars
+                .iter()
+                .any(|(k, _)| k == "CODEX_ALLOWED_ORGS" || k == "CODEX_REPOS_ROOT")
+        );
+        if std::env::var_os("LOCALAPPDATA").is_some() {
+            let vars = env(&Settings {
+                allowed_orgs: vec!["acme".into(), "other-org".into()],
+                ..Default::default()
+            });
+            let get = |key: &str| {
+                vars.iter()
+                    .find(|(k, _)| k == key)
+                    .and_then(|(_, v)| v.clone())
+            };
+            assert_eq!(get("CODEX_ALLOWED_ORGS").unwrap(), "acme,other-org");
+            assert!(
+                get("CODEX_REPOS_ROOT")
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with("CodexMCPRepos")
+            );
+        }
     }
     #[tokio::test]
     async fn child_lines_have_a_hard_memory_bound() {

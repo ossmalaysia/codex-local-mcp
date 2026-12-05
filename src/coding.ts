@@ -105,18 +105,18 @@ export function cacheEnv(cache: string): Record<string, string> {
 export async function executeCodingTask(input: CodingTaskInput): Promise<CodingTaskResult> {
   const started = Date.now();
   const { project, jobId } = input;
-  const dir = tasksDir(project.name);
+  const dir = tasksDir(project.dir);
   const worktree = path.join(dir, jobId);
   // Both outside the worktree, so neither ends up in the patch, and outside
   // anything the sandbox lets Codex write.
   const lastMessage = path.join(dir, `${jobId}.last.md`);
   const patchFile = path.join(dir, `${jobId}.patch`);
-  const cache = path.join(config.root, ".cache", project.name);
+  const cache = path.join(config.root, ".cache", project.dir);
   const checks = input.checks.map((name) => ({ name, command: project.checks[name] }));
 
   input.onProgress?.({ phase: "preparing" });
   try {
-    const { base } = await createWorktree(project.path, input.ref, worktree, input.signal);
+    const { base } = await createWorktree(project.path, input.ref, worktree, input.signal, project.remote);
     // A cancel that lands during the fetch or checkout: nothing ran yet.
     if (input.signal?.aborted) {
       throw new TaskCancelledError("Cancelled before Codex started; nothing ran and no files changed.");

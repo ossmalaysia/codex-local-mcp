@@ -17,6 +17,18 @@ export interface Project {
   path: string;
   setup?: string;
   checks: Record<string, string>;
+  /**
+   * Folder for this project's tasks and cache, relative to tasks/ and .cache/.
+   * The name for a configured project; "@github/<org>/<repo>" for a repository
+   * from an allowed org. "@" is not a valid project name character, so the two
+   * can never share a folder.
+   */
+  dir: string;
+  /**
+   * Set for a repository from an allowed org: the clone URL, fixed to
+   * github.com. The clone is made on first use, inside the job.
+   */
+  remote?: string;
 }
 
 export type ProjectConfig =
@@ -83,6 +95,7 @@ export function parseProjects(raw: string): ProjectConfig {
       path: path.resolve(entry.path),
       setup: entry.setup as string | undefined,
       checks,
+      dir: name,
     });
   }
   return { ok: true, projects };
@@ -106,6 +119,93 @@ export function loadProjects(): Map<string, Project> {
   return parsed.projects;
 }
 
+/**
+ * GitHub organisations (or users) from CODEX_ALLOWED_ORGS, whose repositories
+ * codex_task may clone on first use as "<org>/<repo>". Comma-separated. Only
+ * the owner of this computer sets it: there is no tool that adds an org, so a
+ * caller can never widen what the server clones or fetches with the user's
+ * credentials. Kept lower case: GitHub names are case-insensitive.
+ */
+export type OrgConfig = { ok: true; orgs: string[] } | { ok: false; error: string };
+
+/** GitHub's own rule for user and organisation names. */
+const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** GitHub repository names: letters, digits, ".", "_" and "-", at most 100. */
+const REPO = /^[A-Za-z0-9._-]{1,100}$/;
+
+export function parseOrgs(raw: string): OrgConfig {
+  const orgs: string[] = [];
+  for (const entry of raw.split(",")) {
+    const org = entry.trim();
+    if (!org) continue;
+    if (!ORG.test(org)) {
+      return {
+        ok: false,
+        error: `CODEX_ALLOWED_ORGS: "${org.slice(0, 64)}" is not a GitHub organisation or user name.`,
+      };
+    }
+    const lower = org.toLowerCase();
+    if (!orgs.includes(lower)) orgs.push(lower);
+  }
+  return { ok: true, orgs: orgs.sort() };
+}
+
+let parsedOrgs: OrgConfig | undefined;
+export function loadOrgs(): string[] {
+  parsedOrgs ??= parseOrgs(config.allowedOrgs);
+  if (!parsedOrgs.ok) throw new ProjectError(parsedOrgs.error);
+  return parsedOrgs.orgs;
+}
+
+/**
+ * "<org>/<repo>" for a repository in an allowed org. The clone lives under
+ * CODEX_REPOS_ROOT, which must be outside the workspace root: a clone there
+ * could be changed by any codex_run, and its .git/config decides where the next
+ * fetch sends the user's credentials.
+ */
+function resolveGitHubRepo(name: string, checks: string[]): Project {
+  const orgs = loadOrgs();
+  const shown = name.slice(0, 200);
+  const match = /^([^/]+)\/([^/]+)$/.exec(name);
+  if (!match || !ORG.test(match[1]) || !REPO.test(match[2]) || match[2] === "." || match[2] === "..") {
+    throw new ProjectError(`Invalid repository "${shown}": use "<org>/<repo>" as on GitHub.`);
+  }
+  const org = match[1].toLowerCase();
+  // ".git" is the clone URL's suffix, not part of the name.
+  const repo = match[2].toLowerCase().replace(/\.git$/, "");
+  if (!repo || repo === "." || repo === "..") {
+    throw new ProjectError(`Invalid repository "${shown}": use "<org>/<repo>" as on GitHub.`);
+  }
+  if (!orgs.includes(org)) {
+    throw new ProjectError(
+      `Repository "${shown}" is not in an allowed GitHub org. ` +
+        (orgs.length
+          ? `Allowed orgs: ${orgs.join(", ")}.`
+          : "No orgs are allowed (CODEX_ALLOWED_ORGS); the owner of this computer sets them."),
+    );
+  }
+  if (checks.length) {
+    throw new ProjectError(
+      `Repository "${org}/${repo}" has no configured checks. Put the commands to run in "acceptance" instead.`,
+    );
+  }
+  const root = config.reposRoot;
+  const inside = (child: string, parent: string) => {
+    const rel = path.relative(parent, child);
+    return !rel || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
+  if (inside(root, config.root) || inside(config.root, root)) {
+    throw new ProjectError("CODEX_REPOS_ROOT must be outside the workspace root (CODEX_MCP_ROOT).");
+  }
+  return {
+    name: `${org}/${repo}`,
+    path: path.join(root, org, repo),
+    checks: {},
+    dir: path.join("@github", org, repo),
+    remote: `https://github.com/${org}/${repo}.git`,
+  };
+}
+
 export function validateRef(ref: string): void {
   if (!REF.test(ref) || ref.startsWith("-") || ref.includes("..") || ref.endsWith("/") || ref.endsWith(".lock")) {
     throw new ProjectError(
@@ -117,13 +217,15 @@ export function validateRef(ref: string): void {
 
 /** Look up a project and its requested checks, failing before any job starts. */
 export function resolveProject(name: string, checks: string[] = []): Project {
+  if (name.includes("/")) return resolveGitHubRepo(name, checks);
   const projects = loadProjects();
   const project = projects.get(name);
   if (!project) {
     const known = [...projects.keys()];
     throw new ProjectError(
       `Unknown project "${name.slice(0, 64)}". ` +
-        (known.length ? `Configured projects: ${known.join(", ")}.` : "No projects are configured (CODEX_PROJECTS)."),
+        (known.length ? `Configured projects: ${known.join(", ")}.` : "No projects are configured (CODEX_PROJECTS).") +
+        (loadOrgs().length ? ' For a repository in an allowed GitHub org, use "<org>/<repo>".' : ""),
     );
   }
   for (const check of checks) {
@@ -149,17 +251,27 @@ export function resolveProject(name: string, checks: string[] = []): Project {
 /** What codex_projects shows: names and capabilities, never local paths. */
 export function describeProjects(): string {
   const projects = loadProjects();
-  if (!projects.size) {
-    return "No projects are configured. Add local git clones to CODEX_PROJECTS to use codex_task.";
+  const orgs = loadOrgs();
+  if (!projects.size && !orgs.length) {
+    return (
+      "No projects are configured. Add local git clones to CODEX_PROJECTS, or allow GitHub orgs " +
+      "with CODEX_ALLOWED_ORGS, to use codex_task."
+    );
   }
-  return [...projects.values()]
-    .map((p) => {
-      const checks = Object.keys(p.checks);
-      return [
-        `project: ${p.name}`,
-        `checks: ${checks.length ? checks.join(", ") : "(none)"}`,
-        `setup: ${p.setup ? "defined" : "none"}`,
-      ].join("\n");
-    })
-    .join("\n\n");
+  const sections = [...projects.values()].map((p) => {
+    const checks = Object.keys(p.checks);
+    return [
+      `project: ${p.name}`,
+      `checks: ${checks.length ? checks.join(", ") : "(none)"}`,
+      `setup: ${p.setup ? "defined" : "none"}`,
+    ].join("\n");
+  });
+  if (orgs.length) {
+    sections.push(
+      `allowed GitHub orgs: ${orgs.join(", ")}\n` +
+        'Use project "<org>/<repo>" for any repository in these orgs. It is cloned from github.com ' +
+        "on first use; it has no setup or checks, so put commands to run in acceptance.",
+    );
+  }
+  return sections.join("\n\n");
 }

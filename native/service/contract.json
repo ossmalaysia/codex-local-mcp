@@ -269,7 +269,7 @@
     {
       "name": "codex_projects",
       "title": "List the local projects codex_task can work on",
-      "description": "List the git projects configured on this computer for codex_task, with the check names each one defines and whether it has a setup command. Local paths are not shown.",
+      "description": "List the git projects configured on this computer for codex_task, with the check names each one defines and whether it has a setup command, and the GitHub orgs whose repositories codex_task may clone on first use. Local paths are not shown.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -294,7 +294,7 @@
           "project": {
             "type": "string",
             "minLength": 1,
-            "description": "Project name from codex_projects."
+            "description": "Project name from codex_projects, or \"<org>/<repo>\" for a GitHub repository in an org codex_projects lists as allowed (cloned on first use)."
           },
           "ref": {
             "type": "string",

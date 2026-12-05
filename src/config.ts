@@ -118,6 +118,13 @@ export const config = {
    * by projects.ts, which reports a bad value per call instead of crashing.
    */
   projectsJson: process.env.CODEX_PROJECTS || "",
+  /**
+   * GitHub orgs whose repositories codex_task may clone on first use, as raw
+   * comma-separated text. Validated by projects.ts, reported per call.
+   */
+  allowedOrgs: process.env.CODEX_ALLOWED_ORGS || "",
+  /** Where those clones live. Must be outside root; checked per call. */
+  reposRoot: path.resolve(process.env.CODEX_REPOS_ROOT || path.join(os.homedir(), ".codex-mcp", "repos")),
   /** Absolute path to git, resolved like codexBin; see resolveGitBin. */
   gitBin: resolveGitBin(process.env.CODEX_GIT_BIN || "git"),
   /** A patch up to this many characters is inlined; a larger one is linked. */

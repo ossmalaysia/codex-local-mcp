@@ -189,6 +189,13 @@ never pushed.
    command, for example `test` and `npm test`.
 5. Select **Save project**. The app checks the folder and saves at once.
 
+**Allowed GitHub orgs** lets Claude work on any repository in those orgs without adding each
+one as a project. Type org or user names separated by commas, for example
+`my-company, my-username`. Claude then names a repository as `org/repo`, and the app clones it
+from github.com with your Git sign-in the first time, into `%LOCALAPPDATA%\CodexMCPRepos`. Later
+tasks fetch into that clone. Only you can change this list; Claude cannot add an org. These
+repositories have no setup command or checks.
+
 **Allowed models** limits the Codex models Claude can choose. Type model IDs separated by
 commas, for example `gpt-5.1-codex, gpt-5.1-codex-mini`. Leave it empty to allow any model.
 If you set a default model in **Task and image settings**, include it in the list.

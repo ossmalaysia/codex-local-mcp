@@ -88,6 +88,7 @@ function show(name: string) {
 // Checks every field before anything reaches the service, so a bad value is
 // reported next to its field instead of as a backend error.
 function validate() {
+  orgsValidity();
   modelsValidity();
   const fields = document.querySelectorAll<HTMLInputElement>(
     "main input, main select",
@@ -182,6 +183,7 @@ function apply(s: Json) {
     checks: [...(p.checks ?? [])],
   }));
   renderProjects();
+  input("allowed-orgs").value = (s.allowedOrgs ?? []).join(", ");
   input("allowed-models").value = (s.allowedModels ?? []).join(", ");
   input("password").value = "";
   input("tunnel-token").value = "";
@@ -206,6 +208,22 @@ function apply(s: Json) {
 // The desktop service checks them again.
 const namePattern = /^(?!\.\.?$)[A-Za-z0-9._-]{1,64}$/;
 const modelPattern = /^[A-Za-z0-9._:/-]{1,128}$/;
+// GitHub user and organisation names, as the service checks CODEX_ALLOWED_ORGS.
+const orgPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+function orgs() {
+  return input("allowed-orgs")
+    .value.split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+}
+function orgsValidity() {
+  const bad = orgs().find((o) => !orgPattern.test(o));
+  input("allowed-orgs").setCustomValidity(
+    bad
+      ? `"${bad}" is not a GitHub organisation or user name. Use letters, digits and dashes, as in github.com/<org>.`
+      : "",
+  );
+}
 function models() {
   return input("allowed-models")
     .value.split(",")
@@ -433,6 +451,7 @@ function data() {
     showPrompts: input("show-prompts").checked,
     maxTasks: Number(input("max-tasks").value),
     projects,
+    allowedOrgs: orgs(),
     allowedModels: models(),
   };
 }
@@ -879,6 +898,9 @@ for (const id of ["project-name", "project-path", "project-setup"])
   input(id).addEventListener("input", () => input(id).setCustomValidity(""));
 input("allowed-models").addEventListener("input", () =>
   input("allowed-models").setCustomValidity(""),
+);
+input("allowed-orgs").addEventListener("input", () =>
+  input("allowed-orgs").setCustomValidity(""),
 );
 bind("open-workspace", async () => {
   await save();

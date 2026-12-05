@@ -164,10 +164,13 @@ impl ServerHandler for Protocol {
                 Ok(job) => self.jobs.result(job, wait).await,
                 Err(e) => artifacts::error(e),
             },
-            "codex_projects" => match crate::projects::describe(&self.jobs.config.projects) {
-                Ok(text) => json!({"content":[artifacts::text(text)]}),
-                Err(e) => artifacts::error(e),
-            },
+            "codex_projects" => {
+                match crate::projects::describe(&self.jobs.config.projects, &self.jobs.config.orgs)
+                {
+                    Ok(text) => json!({"content":[artifacts::text(text)]}),
+                    Err(e) => artifacts::error(e),
+                }
+            }
             "codex_task" => match self.jobs.start_task(args) {
                 Ok(job) => self.jobs.result(job, wait).await,
                 Err(e) => artifacts::error(e),
