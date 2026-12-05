@@ -36,7 +36,7 @@ import {
 } from "./task.js";
 import { resolveWorkspace } from "./workspace.js";
 import { describeProjects, resolveProject, validateRef } from "./projects.js";
-import { executeCodingTask, type CodingTaskResult } from "./coding.js";
+import { executeCodingTask, tasksDir, type CodingTaskResult } from "./coding.js";
 
 type Content =
   | { type: "text"; text: string }
@@ -714,7 +714,8 @@ export function createServer(): McpServer {
       title: "List the local projects codex_task can work on",
       description:
         "List the git projects configured on this computer for codex_task, with the check names " +
-        "each one defines and whether it has a setup command. Local paths are not shown.",
+        "each one defines and whether it has a setup command, and the GitHub orgs whose " +
+        "repositories codex_task may clone on first use. Local paths are not shown.",
       inputSchema: {},
     },
     async () => {
@@ -742,7 +743,13 @@ export function createServer(): McpServer {
           .string()
           .min(1)
           .describe("The task for Codex, written as you would to a developer. Passed through as written."),
-        project: z.string().min(1).describe("Project name from codex_projects."),
+        project: z
+          .string()
+          .min(1)
+          .describe(
+            'Project name from codex_projects, or "<org>/<repo>" for a GitHub repository in an org ' +
+              "codex_projects lists as allowed (cloned on first use).",
+          ),
         ref: z
           .string()
           .min(1)
@@ -784,7 +791,7 @@ export function createServer(): McpServer {
         validateModel(args.model);
         const job = startJob<ToolResult>(
           "codex_task",
-          path.join(config.root, "tasks", project.name),
+          tasksDir(project.dir),
           async (job) =>
             formatCodingTask(
               await executeCodingTask({

@@ -241,6 +241,20 @@
             </div>
           </fieldset>
           <hr />
+          <label for="allowed-orgs">Allowed GitHub orgs</label
+          ><input
+            id="allowed-orgs"
+            autocomplete="off"
+            placeholder="None"
+          />
+          <p class="hint">
+            Comma-separated GitHub organisations or users, for example
+            my-company, my-username. Claude can ask Codex to work on any of
+            their repositories as org/repo without adding it above: it is
+            cloned from github.com with your Git sign-in the first time it is
+            used. Leave empty to allow only the projects above. Restart the
+            connection after saving.
+          </p>
           <label for="allowed-models">Allowed models</label
           ><input
             id="allowed-models"

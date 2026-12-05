@@ -1,6 +1,8 @@
-//! Local Git projects that Claude may ask Codex to work on, and the Codex model
-//! allowlist. The desktop only stores and validates them; the service reads the
-//! `CODEX_PROJECTS` and `CODEX_ALLOWED_MODELS` variables built here.
+//! Local Git projects that Claude may ask Codex to work on, the GitHub orgs
+//! whose repositories it may clone on first use, and the Codex model allowlist.
+//! The desktop only stores and validates them; the service reads the
+//! `CODEX_PROJECTS`, `CODEX_ALLOWED_ORGS` and `CODEX_ALLOWED_MODELS` variables
+//! built here.
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,6 +15,7 @@ use std::{
 pub const MAX_PROJECTS: usize = 32;
 pub const MAX_CHECKS: usize = 16;
 pub const MAX_MODELS: usize = 32;
+pub const MAX_ORGS: usize = 32;
 const MAX_COMMAND: usize = 1024;
 const MAX_PATH: usize = 1024;
 const MAX_ENV: usize = 30_000;
@@ -61,6 +64,14 @@ pub fn valid_model(model: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 
+/// GitHub's rule for user and organisation names, which the service applies to
+/// CODEX_ALLOWED_ORGS: 1 to 39 letters, digits or dashes, not starting with one.
+pub fn valid_org(org: &str) -> bool {
+    (1..=39).contains(&org.len())
+        && org.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !org.starts_with('-')
+}
+
 /// Trims every field and drops check rows left completely empty, so stray
 /// whitespace from the form never reaches validation or the service.
 pub fn normalize(projects: Vec<Project>) -> Vec<Project> {
@@ -105,10 +116,21 @@ fn command(text: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Trims, lower-cases (GitHub names are case-insensitive), drops empty entries
+/// and repeats, and keeps the user's order.
+pub fn normalize_orgs(orgs: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    orgs.into_iter()
+        .map(|o| o.trim().to_ascii_lowercase())
+        .filter(|o| !o.is_empty() && seen.insert(o.clone()))
+        .collect()
+}
+
 /// `separate` lists folders a project must not overlap: the task workspace
 /// (Codex can write there), the application, and its private data.
 pub fn validate(
     projects: &[Project],
+    orgs: &[String],
     models: &[String],
     default_model: &str,
     separate: &[&Path],
@@ -166,6 +188,16 @@ pub fn validate(
         }
     }
     ensure!(
+        orgs.len() <= MAX_ORGS,
+        "Allow at most {MAX_ORGS} GitHub orgs"
+    );
+    for org in orgs {
+        ensure!(
+            valid_org(org),
+            "Allowed GitHub orgs: \"{org}\" is not a GitHub organisation or user name. Use letters, digits and dashes, as in github.com/<org>"
+        );
+    }
+    ensure!(
         models.len() <= MAX_MODELS,
         "Allow at most {MAX_MODELS} models"
     );
@@ -183,7 +215,7 @@ pub fn validate(
         models.join(", ")
     );
     ensure!(
-        env(projects, models)?
+        env(projects, orgs, models)?
             .iter()
             .all(|(_, value)| value.len() <= MAX_ENV),
         "Coding projects are too long to pass to the service. Shorten the commands or remove a project"
@@ -232,7 +264,11 @@ fn validate_path(
 
 /// Variables for the service. Empty settings set nothing, so the service sees
 /// them as unset rather than as an empty list.
-pub fn env(projects: &[Project], models: &[String]) -> Result<Vec<(&'static str, String)>> {
+pub fn env(
+    projects: &[Project],
+    orgs: &[String],
+    models: &[String],
+) -> Result<Vec<(&'static str, String)>> {
     let mut vars = Vec::new();
     if !projects.is_empty() {
         let map: BTreeMap<&str, ProjectEnv> = projects
@@ -253,6 +289,9 @@ pub fn env(projects: &[Project], models: &[String]) -> Result<Vec<(&'static str,
             })
             .collect();
         vars.push(("CODEX_PROJECTS", serde_json::to_string(&map)?));
+    }
+    if !orgs.is_empty() {
+        vars.push(("CODEX_ALLOWED_ORGS", orgs.join(",")));
     }
     if !models.is_empty() {
         vars.push(("CODEX_ALLOWED_MODELS", models.join(",")));
@@ -280,7 +319,7 @@ mod tests {
         }
     }
     fn check(projects: &[Project], models: &[String]) -> Result<()> {
-        validate(projects, models, "", &[], never)
+        validate(projects, &[], models, "", &[], never)
     }
     fn message(result: Result<()>) -> String {
         result.unwrap_err().to_string()
@@ -311,7 +350,7 @@ mod tests {
             },
         ];
         let models = vec!["gpt-5.1-codex".to_owned(), "o4-mini".to_owned()];
-        let vars = env(&projects, &models).unwrap();
+        let vars = env(&projects, &[], &models).unwrap();
         assert_eq!(vars[0].0, "CODEX_PROJECTS");
         assert_eq!(
             vars[0].1,
@@ -329,7 +368,34 @@ mod tests {
 
     #[test]
     fn empty_settings_leave_both_variables_unset() {
-        assert!(env(&[], &[]).unwrap().is_empty());
+        assert!(env(&[], &[], &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn allowed_orgs_are_normalized_validated_and_passed_on() {
+        let orgs = normalize_orgs(vec![
+            " Acme ".into(),
+            "".into(),
+            "acme".into(),
+            "other-org".into(),
+        ]);
+        assert_eq!(orgs, ["acme", "other-org"]);
+        assert!(validate(&[], &orgs, &[], "", &[], never).is_ok());
+        assert_eq!(
+            env(&[], &orgs, &[]).unwrap(),
+            [("CODEX_ALLOWED_ORGS", "acme,other-org".to_owned())]
+        );
+        for bad in ["-x", "a_b", "github.com/acme", &"x".repeat(40)] {
+            let error = validate(&[], &[bad.to_owned()], &[], "", &[], never)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("not a GitHub organisation"),
+                "{bad}: {error}"
+            );
+        }
+        let many: Vec<String> = (0..=MAX_ORGS).map(|i| format!("org{i}")).collect();
+        assert!(validate(&[], &many, &[], "", &[], never).is_err());
     }
 
     #[test]
@@ -398,6 +464,7 @@ mod tests {
         let error = message(validate(
             &[project("a", dir.path())],
             &[],
+            &[],
             "",
             &[dir.path()],
             |a, b| a == b,
@@ -441,14 +508,14 @@ mod tests {
             let error = message(check(&[], &[model.to_owned()]));
             assert!(error.contains("not a valid model ID"), "{error}");
         }
-        let error = message(validate(&[], &["o4-mini".into()], "gpt-5", &[], never));
+        let error = message(validate(&[], &[], &["o4-mini".into()], "gpt-5", &[], never));
         assert!(
             error
                 .contains("\"gpt-5\" (Task and image settings) is not in Allowed models (o4-mini)"),
             "{error}"
         );
-        validate(&[], &["gpt-5".into()], "gpt-5", &[], never).unwrap();
-        validate(&[], &[], "gpt-5", &[], never).unwrap();
+        validate(&[], &[], &["gpt-5".into()], "gpt-5", &[], never).unwrap();
+        validate(&[], &[], &[], "gpt-5", &[], never).unwrap();
     }
 
     #[test]

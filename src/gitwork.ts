@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs, { type FileHandle } from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { BoundedBuffer, childEnv, killTree, withEnv } from "./codex.js";
 import { assertInsideRoot } from "./workspace.js";
@@ -149,15 +150,53 @@ export interface Worktree {
 }
 
 /**
+ * Clone a repository from an allowed org on first use. Called under the clone's
+ * lock. The clone is made beside its final place and renamed in, so a failed or
+ * cancelled clone never leaves a half-made repository that later tasks would
+ * fetch into. No checkout: worktrees are made per task, and `--no-checkout`
+ * also means no post-checkout hook could run even without the hooksPath guard.
+ */
+async function ensureClone(clone: string, remote: string, signal?: AbortSignal): Promise<void> {
+  try {
+    await fs.access(path.join(clone, ".git"));
+    return;
+  } catch {
+    // Not cloned yet.
+  }
+  const parent = path.dirname(clone);
+  await fs.mkdir(parent, { recursive: true });
+  const temp = path.join(parent, `.clone-${randomUUID()}`);
+  try {
+    const cloned = await git(
+      parent,
+      ["clone", "--no-checkout", "--no-tags", "--no-recurse-submodules", "--", remote, temp],
+      undefined,
+      signal,
+    );
+    if (signal?.aborted) {
+      throw new TaskCancelledError("Cancelled before Codex started; nothing ran and no files changed.");
+    }
+    if (cloned.code !== 0) {
+      throw new GitError(`Could not clone ${remote}: ${cloned.stderr.trim() || `git exited with ${cloned.code}`}`);
+    }
+    await fs.rename(temp, clone);
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+  }
+}
+
+/**
  * Fetch `ref` from origin into the user's clone and check it out, detached,
  * in a fresh worktree at `dir`. Fetching uses the user's own credentials and
- * runs no repository code.
+ * runs no repository code. With `remote`, the clone is first made from that
+ * URL if it does not exist yet.
  */
 export async function createWorktree(
   clone: string,
   ref: string,
   dir: string,
   signal?: AbortSignal,
+  remote?: string,
 ): Promise<Worktree> {
   await fs.mkdir(path.dirname(dir), { recursive: true });
   await assertInsideRoot(dir);
@@ -166,6 +205,7 @@ export async function createWorktree(
     if (signal?.aborted) {
       throw new TaskCancelledError("Cancelled before Codex started; nothing ran and no files changed.");
     }
+    if (remote) await ensureClone(clone, remote, signal);
     const fetched = await git(
       clone,
       ["fetch", "--no-tags", "--no-recurse-submodules", "origin", ref],

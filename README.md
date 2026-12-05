@@ -311,6 +311,17 @@ Windows app uses restricts reads too.)
    {"web": {"path": "D:/src/web", "setup": "npm ci", "checks": {"test": "npm test", "lint": "npm run lint"}}}
    ```
 
+   Or allow whole GitHub orgs with `CODEX_ALLOWED_ORGS` (the Windows app has a field for it).
+   The agent then passes `"<org>/<repo>"` as the project, and the server clones
+   `https://github.com/<org>/<repo>.git` into `CODEX_REPOS_ROOT` the first time, with your own git
+   credentials, then fetches into that clone as usual. Only you can widen the list: no tool adds an
+   org, and the caller never supplies a URL or a local path. These repositories have no `setup` or
+   `checks`, so the agent puts any commands in `acceptance`.
+
+   ```bash
+   CODEX_ALLOWED_ORGS=my-company,my-username
+   ```
+
 2. The agent pushes its branch to the clone's `origin` (for example GitHub), then calls
    `codex_task` with the project, the branch, and the task.
 3. The server runs `git fetch origin <ref>` in your clone, with your own credentials, and checks
@@ -394,6 +405,8 @@ All settings are optional. Set them in the client's `env` block.
 | `CODEX_JOB_RETENTION_SEC` | `3600` | How long a finished result stays available. |
 | `CODEX_MCP_APP_VIEW` | `false` | Show images in the chat as an MCP App card. Experimental; see above. |
 | `CODEX_PROJECTS` | *(none)* | JSON object of local git projects for `codex_task`; see [Delegating coding tasks](#delegating-coding-tasks). An invalid value is reported by the tools, not fatal. |
+| `CODEX_ALLOWED_ORGS` | *(none)* | Comma-separated GitHub orgs or users whose repositories `codex_task` may clone on first use, as `"<org>/<repo>"`. An invalid value is reported by the tools, not fatal. |
+| `CODEX_REPOS_ROOT` | `~/.codex-mcp/repos` | Where those clones live. Must be outside `CODEX_MCP_ROOT`, or `codex_task` refuses them. |
 | `CODEX_GIT_BIN` | `git` | Absolute path to git, resolved once at startup like `CODEX_BIN`. A native `git.exe` on Windows. |
 | `CODEX_MAX_PATCH_CHARS` | `200000` | Largest `codex_task` patch returned inline; larger ones are linked. |
 

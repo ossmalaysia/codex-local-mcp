@@ -33,6 +33,12 @@ pub struct Config {
     /// codex_task projects. An invalid CODEX_PROJECTS is kept as its error, so
     /// it is reported by the tools that need it instead of stopping the service.
     pub projects: Result<crate::projects::Projects, String>,
+    /// GitHub orgs whose repositories codex_task may clone on first use. An
+    /// invalid CODEX_ALLOWED_ORGS is kept as its error, like projects.
+    pub orgs: Result<Vec<String>, String>,
+    /// CODEX_REPOS_ROOT: where those clones live. Checked per call to be
+    /// outside the workspace root.
+    pub repos: PathBuf,
     /// Absolute git executable, or why there is none; checked per codex_task.
     pub git: Result<PathBuf, String>,
     /// A patch up to this many characters is inlined; a larger one is linked.
@@ -159,6 +165,11 @@ impl Config {
             activity: value("CODEX_MCP_ACTIVITY", "") == "1",
             activity_prompts: value("CODEX_MCP_ACTIVITY_PROMPTS", "") == "1",
             projects: crate::projects::parse(&value("CODEX_PROJECTS", "")),
+            orgs: crate::projects::parse_orgs(&value("CODEX_ALLOWED_ORGS", "")),
+            repos: PathBuf::from(value(
+                "CODEX_REPOS_ROOT",
+                &format!("{home}/.codex-mcp/repos"),
+            )),
             git: git_bin(),
             max_patch: number("CODEX_MAX_PATCH_CHARS", 200_000, 50_000_000) as usize,
         })
@@ -190,6 +201,8 @@ impl Config {
             activity_prompts: false,
             defaults: Default::default(),
             projects: Ok(Default::default()),
+            orgs: Ok(vec![]),
+            repos: root.with_file_name("repos"),
             git: Err("git is not used in unit tests".into()),
             max_patch: 200_000,
         }

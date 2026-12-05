@@ -43,8 +43,8 @@ One job per module. Keep it that way.
 | `src/open.ts` | Opening a file in the OS viewer. |
 | `src/task.ts` | Orchestration: prepare, snapshot, run, diff, report. |
 | `src/jobs.ts` | Running tasks detached from the call that started them, and polling for results. |
-| `src/projects.ts` | Parsing and validating `CODEX_PROJECTS`, refs and check names for `codex_task`. |
-| `src/gitwork.ts` | git for `codex_task`: fetch into a worktree, collect the patch, remove the worktree. Hooks off. |
+| `src/projects.ts` | Parsing and validating `CODEX_PROJECTS`, `CODEX_ALLOWED_ORGS`, refs and check names for `codex_task`. |
+| `src/gitwork.ts` | git for `codex_task`: clone an allowed-org repo on first use, fetch into a worktree, collect the patch, remove the worktree. Hooks off. |
 | `src/coding.ts` | Orchestrating one `codex_task`: worktree, Codex run, patch, cleanup. |
 | `src/config.ts` | Environment configuration, read once at import. |
 | `src/models.ts` | Model allowlist checks (`validateModel`) and the `codex_models` report. |
@@ -122,6 +122,9 @@ in `SECURITY.md`.
   Codex CLI's `codex sandbox` command was not verifiable on the Windows backends.
 - **`codex_task` validates the project, ref and checks before starting a job**, and the ref can
   never be an option, a range or a refspec. `codex_projects` never reveals local paths.
+- **Allowed orgs are set only by the owner.** `CODEX_ALLOWED_ORGS` is configuration, never a tool
+  argument. A caller names `<org>/<repo>`; the server builds the `https://github.com/` URL itself
+  and clones under `CODEX_REPOS_ROOT`, which must stay outside `CODEX_MCP_ROOT`.
 - **The TypeScript and Rust services expose the same `codex_task` contract.** Change both, and
   regenerate `native/service/contract.json`; `scripts/test-native.mjs` and
   `test/coding-task.test.ts` check the same behaviour.

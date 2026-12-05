@@ -124,7 +124,7 @@ impl Jobs {
         })?;
         let dir = workspace::prepare(
             &self.config.root,
-            Some(&format!("tasks/{}", input.project.name)),
+            Some(&format!("tasks/{}", input.project.dir)),
         )?;
         let job = self.register("codex_task", dir, options)?;
         self.emit(&job, "running", json!({}));
@@ -822,6 +822,8 @@ mod tests {
             activity_prompts: false,
             defaults: Default::default(),
             projects: Ok(Default::default()),
+            orgs: Ok(vec![]),
+            repos: root.with_file_name("repos"),
             git: Err("set by the codex_task tests".into()),
             max_patch: 200_000,
         }

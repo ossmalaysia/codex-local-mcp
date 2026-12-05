@@ -193,7 +193,42 @@ try {
     const brokenTask = await broken.callTool({ name: 'codex_task', arguments: { project: 'demo', ref: 'main', task: 'x' } });
     assert.equal(brokenTask.isError, true); assert.match(text(brokenTask), /CODEX_PROJECTS is not valid JSON/);
     await broken.close();
-    console.log('Native codex_task passed: projects, patch round trip, untracked files, hooks disabled, linked large patch, review mode, fetch failure, request validation, and invalid configuration.');
+    // Repositories from CODEX_ALLOWED_ORGS are cloned on first use. A global git
+    // config rewrites https://github.com/ to local bare repositories, so the
+    // fixed github.com URL is cloned from disk. Mirrors test/coding-task-github.test.ts.
+    {
+      const hub = path.join(scratch, 'hub'), repos = path.join(scratch, 'repos');
+      const widget = path.join(hub, 'acme', 'widget.git');
+      await fs.mkdir(path.dirname(widget), { recursive: true });
+      git(scratch, 'clone', '-q', '--bare', origin, widget);
+      const gitconfig = path.join(scratch, 'gitconfig');
+      const hubUrl = `file://${hub.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '/$1:')}/`;
+      await fs.writeFile(gitconfig, `[url "${hubUrl}"]\n\tinsteadOf = https://github.com/\n[protocol "file"]\n\tallow = always\n`);
+      const orgs = makeClient(); clients.push(orgs);
+      await orgs.connect(new StdioClientTransport({ command: bin, env: { ...env, CODEX_WAIT_SEC: '20', GIT_CONFIG_GLOBAL: gitconfig, CODEX_ALLOWED_ORGS: ' Acme , other-org,acme', CODEX_REPOS_ROOT: repos }, stderr: 'pipe' }));
+      const orgList = text(await orgs.callTool({ name: 'codex_projects', arguments: {} }));
+      assert.match(orgList, /^allowed GitHub orgs: acme, other-org\nUse project "<org>\/<repo>"/); assert.ok(!orgList.includes(repos));
+      const cloned = await orgs.callTool({ name: 'codex_task', arguments: { project: 'Acme/Widget', ref: 'main', task: 'EDIT_REPO' } });
+      assert.equal(cloned.isError, false, text(cloned));
+      assert.equal(field(cloned, 'project'), 'acme/widget'); assert.equal(field(cloned, 'base'), base);
+      assert.match(section(cloned, 'patch'), /\+Edited by fake codex\./); assert.ok(!text(cloned).includes(repos));
+      await fs.stat(path.join(repos, 'acme', 'widget', '.git'));
+      await fs.stat(path.join(root, 'tasks', '@github', 'acme', 'widget'));
+      assert.deepEqual(await fs.readdir(path.join(repos, 'acme')), ['widget']);
+      const again = await orgs.callTool({ name: 'codex_task', arguments: { project: 'acme/widget.git', ref: 'main', task: 'EDIT_REPO' } });
+      assert.equal(again.isError, false, text(again));
+      const absent = await orgs.callTool({ name: 'codex_task', arguments: { project: 'acme/missing', ref: 'main', task: 'x' } });
+      assert.equal(absent.isError, true); assert.match(text(absent), /Could not clone https:\/\/github\.com\/acme\/missing\.git/);
+      assert.deepEqual(await fs.readdir(path.join(repos, 'acme')), ['widget']);
+      for (const [args, message] of [[{ project: 'evil/widget' }, /not in an allowed GitHub org\. Allowed orgs: acme, other-org\./], [{ project: 'acme/../x' }, /Invalid repository/], [{ project: 'acme/a/b' }, /Invalid repository/], [{ project: '-acme/x' }, /Invalid repository/], [{ project: 'acme/.git' }, /Invalid repository/], [{ project: 'acme/widget', checks: ['test'] }, /has no configured checks/], [{ project: 'nope' }, /use "<org>\/<repo>"/]]) {
+        const bad = await orgs.callTool({ name: 'codex_task', arguments: { ref: 'main', task: 'x', ...args } });
+        assert.equal(bad.isError, true, JSON.stringify(args)); assert.match(text(bad), message); assert.ok(!text(bad).includes('job_id'));
+      }
+      await assert.rejects(fs.stat(path.join(repos, 'evil')));
+      await orgs.close();
+    }
+
+    console.log('Native codex_task passed: projects, allowed-org auto-clone, patch round trip, untracked files, hooks disabled, linked large patch, review mode, fetch failure, request validation, and invalid configuration.');
   }
 
   // Reserve an unused local port. The child is managed and closes on stdin EOF.

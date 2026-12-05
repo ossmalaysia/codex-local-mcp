@@ -175,16 +175,77 @@ fn lock(clone: &Path) -> Arc<tokio::sync::Mutex<()>> {
     LOCKS.lock().unwrap().entry(key).or_default().clone()
 }
 
+/// Removes a part-made clone however the clone ends, including when the job
+/// is cancelled and the future holding it is dropped.
+struct TempClone(PathBuf);
+impl Drop for TempClone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Clone a repository from an allowed org on first use. Called under the
+/// clone's lock. The clone is made beside its final place and renamed in, so a
+/// failed or cancelled clone never leaves a half-made repository that later
+/// tasks would fetch into. No checkout: worktrees are made per task, and
+/// `--no-checkout` also means no post-checkout hook could run even without the
+/// hooksPath guard.
+async fn ensure_clone(config: &Config, clone: &Path, remote: &str) -> Result<()> {
+    if tokio::fs::symlink_metadata(clone.join(".git"))
+        .await
+        .is_ok()
+    {
+        return Ok(());
+    }
+    let parent = clone
+        .parent()
+        .ok_or_else(|| anyhow!("Invalid clone folder"))?;
+    tokio::fs::create_dir_all(parent).await?;
+    let temp = TempClone(parent.join(format!(".clone-{}", uuid::Uuid::new_v4())));
+    let cloned = git(
+        config,
+        parent,
+        &args([
+            &"clone",
+            &"--no-checkout",
+            &"--no-tags",
+            &"--no-recurse-submodules",
+            &"--",
+            &remote,
+            &plain(&temp.0),
+        ]),
+        None,
+    )
+    .await?;
+    if !cloned.success {
+        bail!(
+            "Could not clone {remote}: {}",
+            if cloned.stderr.is_empty() {
+                format!("git exited with {:?}", cloned.code)
+            } else {
+                cloned.stderr
+            }
+        );
+    }
+    tokio::fs::rename(&temp.0, clone).await?;
+    Ok(())
+}
+
 /// Fetch `reference` from origin into the user's clone and check it out,
-/// detached, in a fresh worktree at `dir`. Returns the base commit.
+/// detached, in a fresh worktree at `dir`. Returns the base commit. With
+/// `remote`, the clone is first made from that URL if it does not exist yet.
 pub async fn create_worktree(
     config: &Config,
     clone: &Path,
     reference: &str,
     dir: &Path,
+    remote: Option<&str>,
 ) -> Result<String> {
     let lock = lock(clone);
     let _guard = lock.lock().await;
+    if let Some(remote) = remote {
+        ensure_clone(config, clone, remote).await?;
+    }
     let fetched = git(
         config,
         clone,

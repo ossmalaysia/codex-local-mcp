@@ -42,6 +42,11 @@ pub fn validate(config: &Config, args: &Value) -> Result<Input> {
     }
     let project = projects::resolve(
         &config.projects,
+        &projects::Orgs {
+            orgs: &config.orgs,
+            repos: &config.repos,
+            root: &config.root,
+        },
         args["project"].as_str().unwrap_or_default(),
         &names,
     )?;
@@ -147,12 +152,12 @@ pub async fn execute(
         // codex_job_cancel stops a fetch or checkout in progress: dropping the
         // git future kills its process tree, and the worktree is removed below.
         let base = tokio::select! {
-            base = gitwork::create_worktree(config, &input.project.path, &input.reference, &worktree) => base?,
+            base = gitwork::create_worktree(config, &input.project.path, &input.reference, &worktree, input.project.remote.as_deref()) => base?,
             _ = job.cancel.cancelled() => bail!("Cancelled before Codex started; nothing ran and no files changed."),
         };
         let cache = workspace::prepare(
             &config.root,
-            Some(&format!(".cache/{}", input.project.name)),
+            Some(&format!(".cache/{}", input.project.dir)),
         )?;
         let permit = tokio::select! {
             permit = jobs.runs.clone().acquire_owned() => permit?,

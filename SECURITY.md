@@ -34,7 +34,7 @@ vulnerability; please report it.
 | Tool output cannot exhaust the caller's context | Output is capped; oversized images are downscaled into previews |
 | `codex_task` runs no repository code outside the Codex sandbox | The server itself only runs git: `fetch`, `rev-parse`, `worktree add/remove/prune`, `add -A` and `diff`. Every git call disables hooks (`core.hooksPath` points beneath the git executable, where no hook can exist), turns off `core.fsmonitor`, and diffs with `--no-ext-diff --no-textconv`. git is an absolute executable, spawned without a shell |
 | `codex_task` setup and check commands run only inside the Codex sandbox | They are caller-chosen repository code, so the server never executes them. They are appended to the task (`First run: ...`, `Before finishing, run these checks and report pass/fail: ...`) and Codex runs them under its own sandbox. Results are labelled "reported by Codex (not independently verified)" |
-| `codex_task` cannot fetch arbitrary refspecs or reach local paths | Projects are only those in `CODEX_PROJECTS`. `ref` must match `^[A-Za-z0-9._/-]{1,200}$`, with no leading `-` and no `..`, so it cannot be an option, a range or a refspec that writes local refs. Project and check names match `^[A-Za-z0-9._-]{1,64}$` and cannot be `.` or `..`. `codex_projects` never shows local paths |
+| `codex_task` cannot fetch arbitrary refspecs or reach local paths | Projects are only those in `CODEX_PROJECTS`, plus `<org>/<repo>` for orgs in `CODEX_ALLOWED_ORGS`. For those, the caller names only the org and repository (`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$` and `^[A-Za-z0-9._-]{1,100}$`); the server builds the URL, always `https://github.com/<org>/<repo>.git`, so the user's credentials only go to github.com for orgs the user allowed. No tool can add an org. The clone is made under `CODEX_REPOS_ROOT`, which must be outside the workspace root so no task can change its `.git/config`, with `--no-checkout`, in a temporary folder renamed into place on success. `ref` must match `^[A-Za-z0-9._/-]{1,200}$`, with no leading `-` and no `..`, so it cannot be an option, a range or a refspec that writes local refs. Project and check names match `^[A-Za-z0-9._-]{1,64}$` and cannot be `.` or `..`. `codex_projects` never shows local paths |
 | `codex_task` gives Codex no git credentials and pushes nothing | The fetch runs in the server with the user's credentials before Codex starts, and Codex works in a detached worktree. Reads are limited only by the selected sandbox: `workspace-write` permits reading the host, `isolated` does not |
 
 ### Out of scope
@@ -56,6 +56,10 @@ These are inherent to what the tool is, not bugs:
   own CI on it. Running checks through the Codex CLI's standalone `codex sandbox` command was
   considered, but its behaviour with the Windows MXC and elevated backends and the `isolated`
   permission profile could not be verified, so the server does not run repository code itself.
+- **An allowed org exposes every repository in it.** Anyone who can call `codex_task` can have
+  any repository in an allowed org cloned to this computer and given to Codex. Allow only orgs
+  whose repositories every authorized client may see. Clones are kept for reuse; delete a folder
+  under `CODEX_REPOS_ROOT` to remove one.
 - **`codex_task` shares a package cache per project.** `CODEX_MCP_ROOT/.cache/<project>` is
   writable by every task on that project, so one task can influence what a later task installs.
 - **`codex_task` worktrees live under the workspace root.** A `codex_run` call whose workspace
