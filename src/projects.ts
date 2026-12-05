@@ -147,7 +147,8 @@ export function parseOrgs(raw: string): OrgConfig {
     const lower = org.toLowerCase();
     if (!orgs.includes(lower)) orgs.push(lower);
   }
-  return { ok: true, orgs: orgs.sort() };
+  // Code-unit order, matching the Rust service's byte order (not locale order).
+  return { ok: true, orgs: orgs.sort((a, b) => (a === b ? 0 : a < b ? -1 : 1)) };
 }
 
 let parsedOrgs: OrgConfig | undefined;
