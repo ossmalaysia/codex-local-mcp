@@ -87,6 +87,10 @@ fn read(config: &Config, spec: &str, label: &str) -> Result<Vec<u8>> {
         );
         return Ok(bytes);
     }
+    // The service prints results with canonical Windows paths (\\?\C:\...),
+    // so a path copied from a result arrives in that form. A verbatim drive
+    // path is an ordinary local path; other \\?\ forms stay refused below.
+    let spec = local_drive(spec);
     // Decide from the text alone before touching the filesystem. On Windows,
     // even resolving a UNC path (\\host\share) makes the computer sign in to
     // that host, which can leak its credentials, so such paths never reach
@@ -171,6 +175,20 @@ fn read_host(config: &Config, path: &Path, label: &str) -> Result<Vec<u8>> {
     );
     ensure!(!bytes.is_empty(), "{label} is empty.");
     Ok(bytes)
+}
+
+/// `\\?\C:\x` as `C:\x`; anything else unchanged. `\\?\UNC\` is not a drive.
+fn local_drive(spec: &str) -> &str {
+    match spec.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.len() >= 3
+                && rest.as_bytes()[0].is_ascii_alphabetic()
+                && &rest[1..3] == r":\" =>
+        {
+            rest
+        }
+        _ => spec,
+    }
 }
 
 /// UNC (`\\host\share`, `//host/share`) and device (`\\?\`, `\\.\`) paths.
@@ -363,6 +381,14 @@ mod tests {
         fs::create_dir_all(config.root.join("ws/output")).unwrap();
         fs::write(config.root.join("ws/output/a.png"), &png).unwrap();
         assert_eq!(load(&config, &json!(["ws/output/a.png"])).unwrap().len(), 1);
+        // As a result prints it: canonical, so \\?\C:\... on Windows.
+        let printed = config.root.canonicalize().unwrap().join("ws/output/a.png");
+        assert_eq!(
+            load(&config, &json!([printed.to_string_lossy()]))
+                .unwrap()
+                .len(),
+            1
+        );
 
         // Paths as a person types them: canonical Windows paths carry a \\?\
         // prefix, which input_images refuses as a device path.
@@ -402,6 +428,18 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn verbatim_drive_paths_are_local_but_other_device_paths_are_not() {
+        assert_eq!(local_drive(r"\\?\C:\ws\a.png"), r"C:\ws\a.png");
+        for refused in [
+            r"\\?\UNC\host\share\a.png",
+            r"\\.\C:\a.png",
+            r"\\?\Volume{x}\a.png",
+        ] {
+            assert!(network_path(local_drive(refused)), "{refused}");
+        }
     }
 
     #[test]

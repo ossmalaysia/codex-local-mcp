@@ -82,6 +82,9 @@ async function readInput(spec: string, label: string): Promise<Buffer> {
   // even resolving a UNC path (\\host\share) makes the computer sign in to
   // that host, which can leak its credentials, so such paths never reach
   // realpath or open.
+  // A path copied from a Rust-service result can be a verbatim drive path
+  // (\\?\C:\...). That is an ordinary local path; other \\?\ forms stay refused.
+  spec = spec.replace(/^\\\\\?\\(?=[A-Za-z]:\\)/, "");
   if (isNetworkPath(spec)) {
     throw new InputImageError(`${label}: network and device paths are refused.`);
   }
