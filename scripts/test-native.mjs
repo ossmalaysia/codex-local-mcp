@@ -75,6 +75,15 @@ try {
   assert.match((await local.callTool({ name: 'codex_job_cancel', arguments: { job_id: id } })).content[0].text, /already finished/);
   const image = await local.callTool({ name: 'codex_generate_image', arguments: { prompt: 'fixture image', open: false, wait_sec: 5 } });
   assert.equal(image.isError, false); assert.ok(image.content.some(c => c.type === 'image')); assert.ok(image.content.some(c => c.type === 'resource_link'));
+  // input_images: copied into inputs/ before the run, attached with --image, named in the prompt, never reported.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const edit = await local.callTool({ name: 'codex_generate_image', arguments: { prompt: 'make it purple', input_images: [`data:image/png;base64,${png}`], open: false, workspace: 'edit-image', wait_sec: 5 } });
+  assert.equal(edit.isError, false, edit.content[0].text);
+  const attached = await fs.readFile(path.join(root, 'edit-image', 'images.txt'), 'utf8');
+  assert.match(attached, /inputs[\\/][0-9a-f]{8}-1\.png/); assert.match(attached, /Edit the attached input image \(saved as \.\/inputs\/[0-9a-f]{8}-1\.png/);
+  assert.ok(!edit.content.some(c => /^inputs[\\/]/.test(c.name ?? '') || /(^|\s)inputs[\\/][0-9a-f]{8}-1\.png \(/m.test(c.text ?? '')), 'Inputs must not be reported as artifacts');
+  const refused = await local.callTool({ name: 'codex_generate_image', arguments: { prompt: 'x', input_images: ['\\\\attacker\\share\\x.png'], open: false } });
+  assert.equal(refused.isError, true); assert.match(refused.content[0].text, /network and device paths are refused/);
   // Three images run as separate Codex sessions, at most CODEX_MAX_RUNNING_JOBS (2) at once.
   const parallel = await local.callTool({ name: 'codex_generate_image', arguments: { prompt: 'FAKE_PARALLEL fixture', count: 3, open: false, workspace: 'parallel-images', wait_sec: 20 } });
   assert.equal(parallel.isError, false, parallel.content[0].text);

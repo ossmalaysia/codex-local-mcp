@@ -35,6 +35,7 @@ import {
   type TaskResult,
 } from "./task.js";
 import { resolveWorkspace } from "./workspace.js";
+import { loadInputImages, MAX_INPUT_IMAGES } from "./inputs.js";
 import { describeProjects, resolveProject, validateRef } from "./projects.js";
 import { executeCodingTask, tasksDir, type CodingTaskResult } from "./coding.js";
 
@@ -356,9 +357,22 @@ export function createServer(): McpServer {
         "the saved file paths and shows the images inline, downscaling a preview when a file is too " +
         "large to inline. Defaults to a fast low-quality 1024x1024 draft; raise quality for final assets. " +
         "Image generation often takes longer than wait_sec, in which case this returns status: running " +
-        "and a job_id; call codex_job_result with it to collect the images.",
+        "and a job_id; call codex_job_result with it to collect the images. To edit existing photos " +
+        "instead of drawing new ones, pass them in input_images.",
       inputSchema: {
-        prompt: z.string().min(1).describe("What the image should depict."),
+        prompt: z.string().min(1).describe("What the image should depict, or for input_images, the edit to make."),
+        input_images: z
+          .array(z.string().min(1))
+          .min(1)
+          .max(MAX_INPUT_IMAGES)
+          .optional()
+          .describe(
+            `Up to ${MAX_INPUT_IMAGES} existing images to edit, each one of: a data URL ` +
+              '("data:image/jpeg;base64,..."); a path relative to the workspace root, such as an ' +
+              "image an earlier call generated; or an absolute path on this computer inside a folder " +
+              "the owner allowed (CODEX_INPUT_IMAGE_DIRS). PNG, JPEG, WebP or GIF. Each is copied into " +
+              "the workspace's inputs/ folder and attached for Codex.",
+          ),
         count: z
           .number()
           .int()
@@ -448,6 +462,8 @@ export function createServer(): McpServer {
         const requested = parseImageSize(size);
         validateModel(args.model);
         const { workspace, relName } = prepareWorkspace(args.workspace);
+        // Read and decode inputs now, so a bad one fails this call, not a job.
+        const inputImages = await loadInputImages(args.input_images);
 
         const job = startJob<ToolResult>(
           "codex_generate_image",
@@ -460,8 +476,10 @@ export function createServer(): McpServer {
                 size,
                 args.quality ?? "low",
                 args,
+                inputImages.map((image) => image.name),
               ),
               workspace: relName,
+              inputImages,
               model: args.model,
               reasoning_effort: args.reasoning_effort,
               timeout_sec: args.timeout_sec,

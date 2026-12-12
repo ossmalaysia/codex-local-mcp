@@ -6,6 +6,7 @@ mod config;
 mod generated;
 mod gitwork;
 mod http;
+mod inputs;
 mod jobs;
 mod models;
 mod probe;

@@ -41,6 +41,7 @@ One job per module. Keep it that way.
 | `src/artifacts.ts` | Classifying changed files, inlining images, reading one artifact. |
 | `src/preview.ts` | Downscaling oversized images with sharp. |
 | `src/open.ts` | Opening a file in the OS viewer. |
+| `src/inputs.ts` | Reading, checking and copying `input_images` for `codex_generate_image`. |
 | `src/task.ts` | Orchestration: prepare, snapshot, run, diff, report. |
 | `src/jobs.ts` | Running tasks detached from the call that started them, and polling for results. |
 | `src/projects.ts` | Parsing and validating `CODEX_PROJECTS`, `CODEX_ALLOWED_ORGS`, refs and check names for `codex_task`. |
@@ -128,6 +129,13 @@ in `SECURITY.md`.
 - **The TypeScript and Rust services expose the same `codex_task` contract.** Change both, and
   regenerate `native/service/contract.json`; `scripts/test-native.mjs` and
   `test/coding-task.test.ts` check the same behaviour.
+- **Input images are read only from the root or an owner-listed folder.** `input_images` paths
+  outside `CODEX_MCP_ROOT` need `CODEX_INPUT_IMAGE_DIRS`, which is configuration, never a tool
+  argument. Inputs are decoded to prove they are images, read before the job starts, written
+  into `inputs/` with server-chosen names before the first snapshot, and attached with
+  `--image` placed before the other options so it cannot swallow the trailing `-`. TypeScript
+  (`src/inputs.ts`) and Rust (`native/service/src/inputs.rs`) keep the same contract;
+  `test/input-images.test.ts` covers it.
 - **Resource reads honour the same root confinement as the tools.** `resources/read` goes
   through `readArtifact`, so a path outside `CODEX_MCP_ROOT` is refused.
 

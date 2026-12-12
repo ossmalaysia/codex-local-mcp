@@ -236,7 +236,7 @@ See the [Claude Code remote MCP documentation](https://code.claude.com/docs/en/m
 | Tool | Main arguments | Description |
 |---|---|---|
 | `codex_run` | `prompt`, `workspace?`, `timeout_sec?`, `model?`, `reasoning_effort?`, `wait_sec?` | Run any task. |
-| `codex_generate_image` | `prompt`, `count?`, `size?`, `quality?`, `model?`, `reasoning_effort?`, `output_format?`, `background?`, `target_file_kb?`, `workspace?`, `open?`, `wait_sec?` | Generate images. Your description is passed through as written. |
+| `codex_generate_image` | `prompt`, `input_images?`, `count?`, `size?`, `quality?`, `model?`, `reasoning_effort?`, `output_format?`, `background?`, `target_file_kb?`, `workspace?`, `open?`, `wait_sec?` | Generate images, or edit existing ones passed in `input_images`. Your description is passed through as written. |
 | `codex_job_result` | `job_id`, `wait_sec?` | Collect the result of a task that was still running. |
 | `codex_read_artifact` | `path`, `max_bytes?` | Read a file from a workspace. |
 | `codex_models` | *(none)* | List the models and reasoning efforts this server accepts, and the defaults. |
@@ -294,6 +294,20 @@ draft. `size` must be `WIDTHxHEIGHT` or `auto`. The size is a request to the ima
 result reports each image's real dimensions. `open` defaults to `true` and opens each image in
 your default viewer, because MCP clients give tool-result images to the model and do not
 always show them in the chat.
+
+To edit a photo instead of drawing a new one, pass up to four images in `input_images`. Each
+entry is one of:
+
+- a data URL, `data:image/jpeg;base64,...`, for an upload. Over HTTP the request body is
+  capped at about 1 MB, so this suits small images;
+- a path relative to the workspace root, such as `ws-1/output/img.png` from an earlier call;
+- an absolute path on this computer, inside a folder listed in `CODEX_INPUT_IMAGE_DIRS`
+  (in the Windows app, **Input image folders**). With none listed, such paths are refused.
+
+Each input must decode as PNG, JPEG, WebP or GIF and be at most `CODEX_MAX_INPUT_IMAGE_BYTES`.
+The server copies it into the workspace's `inputs/` folder under a name it chooses, attaches it
+with `codex exec --image`, and tells Codex which file to edit. Inputs are never reported as
+generated images. A bad input fails the whole call before any job starts.
 
 ### Delegating coding tasks
 
@@ -408,6 +422,8 @@ All settings are optional. Set them in the client's `env` block.
 | `CODEX_ALLOWED_ORGS` | *(none)* | Comma-separated GitHub orgs or users whose repositories `codex_task` may clone on first use, as `"<org>/<repo>"`. An invalid value is reported by the tools, not fatal. |
 | `CODEX_REPOS_ROOT` | `~/.codex-mcp/repos` | Where those clones live. Must be outside `CODEX_MCP_ROOT`, or `codex_task` refuses them. |
 | `CODEX_GIT_BIN` | `git` | Absolute path to git, resolved once at startup like `CODEX_BIN`. A native `git.exe` on Windows. |
+| `CODEX_INPUT_IMAGE_DIRS` | *(none)* | Folders, separated like `PATH` (`;` on Windows), whose images `codex_generate_image` may read by absolute path as `input_images`. The Windows app sets it from **Input image folders**. Empty refuses such paths. |
+| `CODEX_MAX_INPUT_IMAGE_BYTES` | `20971520` | Largest input image, in decoded bytes. |
 | `CODEX_MAX_PATCH_CHARS` | `200000` | Largest `codex_task` patch returned inline; larger ones are linked. |
 
 ## How it works

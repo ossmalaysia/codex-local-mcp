@@ -43,6 +43,11 @@ pub struct Config {
     pub git: Result<PathBuf, String>,
     /// A patch up to this many characters is inlined; a larger one is linked.
     pub max_patch: usize,
+    /// CODEX_INPUT_IMAGE_DIRS: folders outside the root whose images
+    /// codex_generate_image may read. Owner configuration only; empty is off.
+    pub input_dirs: Vec<PathBuf>,
+    /// Largest input image accepted, in decoded bytes.
+    pub max_input_bytes: usize,
 }
 
 /// Resolve an executable to an absolute path once, from absolute PATH entries
@@ -172,6 +177,12 @@ impl Config {
             )),
             git: git_bin(),
             max_patch: number("CODEX_MAX_PATCH_CHARS", 200_000, 50_000_000) as usize,
+            input_dirs: env::split_paths(
+                &env::var_os("CODEX_INPUT_IMAGE_DIRS").unwrap_or_default(),
+            )
+            .filter(|p| p.is_absolute())
+            .collect(),
+            max_input_bytes: number("CODEX_MAX_INPUT_IMAGE_BYTES", 20 << 20, 64 << 20) as usize,
         })
     }
 
@@ -205,6 +216,8 @@ impl Config {
             repos: root.with_file_name("repos"),
             git: Err("git is not used in unit tests".into()),
             max_patch: 200_000,
+            input_dirs: vec![],
+            max_input_bytes: 20 << 20,
         }
     }
 

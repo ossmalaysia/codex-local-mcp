@@ -30,6 +30,20 @@ fn main() {
     let mut prompt = String::new();
     std::io::stdin().read_to_string(&mut prompt).unwrap();
     assert!(args.iter().any(|a| a == "--json"));
+    // Records attached images and the prompt, so tests can check input_images.
+    let images: Vec<_> = args
+        .windows(2)
+        .filter(|w| w[0] == "--image")
+        .map(|w| w[1].clone())
+        .collect();
+    if !images.is_empty() {
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        std::fs::write(
+            dir.join("images.txt"),
+            format!("{}\n{prompt}", images.join("\n")),
+        )
+        .unwrap();
+    }
     println!(
         "{}",
         serde_json::json!({"type":"item.started","item":{"id":"one","type":"command_execution","command":"private-command-sentinel","status":"in_progress"}})
@@ -79,7 +93,7 @@ fn main() {
     if prompt.contains("FAKE_FAILURE") {
         std::process::exit(7);
     }
-    if prompt.contains("Generate an image:") {
+    if prompt.contains("Generate an image:") || prompt.contains("Edit the attached input image") {
         std::fs::create_dir_all(dir.join("output")).unwrap();
         // Parallel runs share the workspace, so each writes its own file.
         let name = format!("output/test-{}.png", std::process::id());

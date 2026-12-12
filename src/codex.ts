@@ -26,6 +26,8 @@ export interface RunOptions {
   env?: Record<string, string>;
   /** Codex writes its final message here, so nothing parses its log. */
   outputLastMessage?: string;
+  /** Absolute paths of images to attach to the prompt (codex exec --image). */
+  images?: string[];
 }
 
 export interface RunResult {
@@ -51,6 +53,10 @@ export class CodexNotFoundError extends Error {
 function buildArgs(opts: RunOptions): string[] {
   const args = [
     "exec",
+    // --image takes several values, so it goes before the other options:
+    // the next option ends its list. Placed last, it would swallow the "-"
+    // that makes Codex read the prompt from stdin.
+    ...(opts.images ?? []).flatMap((image) => ["--image", image]),
     "--cd",
     opts.cwd,
     ...sandboxArguments(

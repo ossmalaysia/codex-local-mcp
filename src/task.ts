@@ -1,3 +1,4 @@
+import path from "node:path";
 import { config } from "./config.js";
 import { runCodex } from "./codex.js";
 import { collectArtifacts, type ArtifactReport } from "./artifacts.js";
@@ -8,6 +9,7 @@ import {
   snapshot,
 } from "./workspace.js";
 import type { TaskProgress } from "./activity.js";
+import { writeInputImages, type InputImage } from "./inputs.js";
 
 export interface TaskInput {
   prompt: string;
@@ -18,6 +20,8 @@ export interface TaskInput {
   onProgress?: (progress: TaskProgress) => void;
   /** Stops the run. The task still snapshots, diffs and reports what was written. */
   signal?: AbortSignal;
+  /** Images copied into the workspace before the snapshot and attached to the prompt. */
+  inputImages?: InputImage[];
 }
 
 export interface TaskResult {
@@ -109,6 +113,9 @@ export async function executeTask(input: TaskInput): Promise<TaskResult> {
   return withWorkspaceLock(workspace.toLowerCase(), async () => {
     input.onProgress?.({ phase: "preparing" });
     const real = await ensureWorkspace(workspace);
+    // Before the snapshot, so inputs are never reported as artifacts.
+    const inputs = input.inputImages ?? [];
+    await writeInputImages(real, inputs);
 
     const before = await snapshot(real);
     input.onProgress?.({ phase: "running" });
@@ -120,6 +127,7 @@ export async function executeTask(input: TaskInput): Promise<TaskResult> {
       reasoningEffort: input.reasoning_effort,
       onProgress: (phase) => input.onProgress?.({ phase }),
       signal: input.signal,
+      images: inputs.map((image) => path.join(real, image.name)),
     });
     input.onProgress?.({
       phase: "collecting_files",
@@ -209,9 +217,9 @@ export function imagePromptTemplate(
     background?: string;
     target_file_kb?: number;
   } = {},
+  inputs: string[] = [],
 ): string {
-  const lines = [
-    count > 1
+  const lines = [inputs.length ? editLead(description, count, inputs) : count > 1
       ? `Generate ${count} images: ${description}`
       : `Generate an image: ${description}`,
   ];
@@ -232,4 +240,15 @@ export function imagePromptTemplate(
     "Use the requested format and compression. Aim for the target file size without changing dimensions. The target is a preference, not a guarantee. Report actual dimensions and bytes. Do not claim unverified options were applied.",
   );
   return lines.join("\n");
+}
+
+/**
+ * The lead line for an edit. Only says which files to start from and to leave
+ * them in place; how to edit is Codex's call (see the pass-through rule).
+ */
+export function editLead(description: string, count: number, inputs: string[]): string {
+  const files = inputs.map((name) => `./${name}`).join(", ");
+  const what = inputs.length > 1 ? "the attached input images" : "the attached input image";
+  const verb = count > 1 ? `Make ${count} edited images from` : "Edit";
+  return `${verb} ${what} (saved as ${files}; keep these files unchanged): ${description}`;
 }

@@ -31,6 +31,9 @@ pub struct Settings {
     pub allowed_orgs: Vec<String>,
     /// Codex models Claude may select. Empty allows any model.
     pub allowed_models: Vec<String>,
+    /// Folders whose images Claude may pass to codex_generate_image as
+    /// input_images by path. Empty allows none. Not secrets.
+    pub input_image_dirs: Vec<String>,
 }
 /// Where the service clones repositories from allowed orgs: beside the default
 /// workspace folder, never inside a workspace, the application or its private
@@ -67,6 +70,7 @@ impl Default for Settings {
             projects: Vec::new(),
             allowed_orgs: Vec::new(),
             allowed_models: Vec::new(),
+            input_image_dirs: Vec::new(),
         }
     }
 }
@@ -94,6 +98,8 @@ pub struct Input {
     pub allowed_orgs: Vec<String>,
     #[serde(default)]
     pub allowed_models: Vec<String>,
+    #[serde(default)]
+    pub input_image_dirs: Vec<String>,
 }
 impl Settings {
     pub fn load() -> Result<Self> {
@@ -129,6 +135,12 @@ impl Settings {
         next.projects = projects::normalize(input.projects);
         next.allowed_orgs = projects::normalize_orgs(input.allowed_orgs);
         next.allowed_models = projects::normalize_models(input.allowed_models);
+        next.input_image_dirs = input
+            .input_image_dirs
+            .iter()
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty())
+            .collect();
         if !input.password.is_empty() {
             next.password = secure::protect(input.password.as_bytes())?;
         }
@@ -189,6 +201,25 @@ impl Settings {
                 repos.display()
             );
         }
+        // Any image in these folders can be copied into a workspace, so they
+        // must never reach the application or its private data.
+        for dir in &self.input_image_dirs {
+            let path = PathBuf::from(dir);
+            ensure!(
+                path.is_absolute()
+                    && !dir.starts_with(r"\\")
+                    && !path.components().any(|c| matches!(
+                        c,
+                        std::path::Component::ParentDir | std::path::Component::CurDir
+                    )),
+                "Choose absolute local folders for input images"
+            );
+            let path = std::path::absolute(path)?;
+            ensure!(
+                !overlap(&path, install) && !overlap(&path, &private),
+                "Keep input image folders separate from the application and its private data"
+            );
+        }
         ensure!(
             !self.username.is_empty() && self.username.len() <= 256,
             "Enter an MCP username"
@@ -239,7 +270,7 @@ impl Settings {
         Ok(())
     }
     pub fn view(&self) -> serde_json::Value {
-        serde_json::json!({"workspace":self.workspace,"username":self.username,"passwordSaved":!self.password.is_empty(),"tunnel":self.tunnel,"tokenSaved":!self.tunnel_token.is_empty(),"publicUrl":self.public_url,"backend":self.backend,"network":self.network,"port":self.port,"execution":self.execution,"showPrompts":self.show_prompts,"maxTasks":self.max_tasks,"projects":self.projects,"allowedOrgs":self.allowed_orgs,"allowedModels":self.allowed_models})
+        serde_json::json!({"workspace":self.workspace,"username":self.username,"passwordSaved":!self.password.is_empty(),"tunnel":self.tunnel,"tokenSaved":!self.tunnel_token.is_empty(),"publicUrl":self.public_url,"backend":self.backend,"network":self.network,"port":self.port,"execution":self.execution,"showPrompts":self.show_prompts,"maxTasks":self.max_tasks,"projects":self.projects,"allowedOrgs":self.allowed_orgs,"allowedModels":self.allowed_models,"inputImageDirs":self.input_image_dirs})
     }
 }
 

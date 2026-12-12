@@ -36,7 +36,7 @@ function lockView() {
   $("locked-note").hidden = !running || !settingsPages.includes(page);
   for (const id of settingsPages)
     $(id)
-      .querySelectorAll<HTMLInputElement>("input, select")
+      .querySelectorAll<HTMLInputElement>("input, select, textarea")
       .forEach((field) => (field.disabled = running));
   input("show-prompts").disabled = running;
   $("show-prompts-hint").textContent = running
@@ -185,6 +185,7 @@ function apply(s: Json) {
   renderProjects();
   input("allowed-orgs").value = (s.allowedOrgs ?? []).join(", ");
   input("allowed-models").value = (s.allowedModels ?? []).join(", ");
+  input("input-image-dirs").value = (s.inputImageDirs ?? []).join("\n");
   input("password").value = "";
   input("tunnel-token").value = "";
   $("password-state").textContent = s.passwordSaved
@@ -453,6 +454,10 @@ function data() {
     projects,
     allowedOrgs: orgs(),
     allowedModels: models(),
+    inputImageDirs: input("input-image-dirs")
+      .value.split(/\r?\n/)
+      .map((d) => d.trim())
+      .filter(Boolean),
   };
 }
 async function save(fromEditor = false) {
