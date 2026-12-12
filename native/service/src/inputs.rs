@@ -87,14 +87,22 @@ fn read(config: &Config, spec: &str, label: &str) -> Result<Vec<u8>> {
         );
         return Ok(bytes);
     }
+    // Decide from the text alone before touching the filesystem. On Windows,
+    // even resolving a UNC path (\\host\share) makes the computer sign in to
+    // that host, which can leak its credentials, so such paths never reach
+    // canonicalize or open.
+    ensure!(
+        !network_path(spec),
+        "{label}: network and device paths are refused."
+    );
     let path = Path::new(spec);
-    let inside = if path.is_absolute() {
-        path.canonicalize()
-            .is_ok_and(|p| p.starts_with(&config.root))
-    } else {
-        true
-    };
-    if inside {
+    ensure!(
+        !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir)),
+        "{label}: path traversal is refused."
+    );
+    if !path.is_absolute() || lexically_within(path, &config.root) {
         // Relative names go through workspace::relative, which refuses traversal.
         let (bytes, _) = workspace::read(&config.root, path, limit)
             .map_err(|e| anyhow::anyhow!("{label}: {e}"))?;
@@ -108,23 +116,37 @@ fn read(config: &Config, spec: &str, label: &str) -> Result<Vec<u8>> {
 /// folder. Opened once; the opened handle's own path is what is checked, and
 /// all reading goes through that handle.
 fn read_host(config: &Config, path: &Path, label: &str) -> Result<Vec<u8>> {
-    let allowed: Vec<PathBuf> = config
+    let listed: Vec<&PathBuf> = config
         .input_dirs
+        .iter()
+        .filter(|d| d.is_absolute() && !network_path(&d.to_string_lossy()))
+        .collect();
+    ensure!(
+        !listed.is_empty(),
+        "{label} is outside the workspace root. Files elsewhere on this computer are off; the owner can allow folders with CODEX_INPUT_IMAGE_DIRS. Otherwise send the image as a data URL or use a file inside a workspace."
+    );
+    // One message for "missing" and "not allowed", so a caller cannot use the
+    // difference to learn which paths exist on this computer.
+    let refused = || {
+        anyhow::anyhow!(
+            "{label} is not an existing file inside a folder allowed by CODEX_INPUT_IMAGE_DIRS."
+        )
+    };
+    // Lexical check first, so a path outside every listed folder is refused
+    // without being looked up at all.
+    if !listed.iter().any(|d| lexically_within(path, d)) {
+        return Err(refused());
+    }
+    let allowed: Vec<PathBuf> = listed
         .iter()
         .filter_map(|d| d.canonicalize().ok())
         .collect();
-    ensure!(
-        !allowed.is_empty(),
-        "{label} is outside the workspace root. Files elsewhere on this computer are off; the owner can allow folders with CODEX_INPUT_IMAGE_DIRS. Otherwise send the image as a data URL or use a file inside a workspace."
-    );
-    let Ok(real) = path.canonicalize() else {
-        bail!("{label}: file not found.");
-    };
     let within = |p: &Path| allowed.iter().any(|d| p.starts_with(d));
-    ensure!(
-        within(&real),
-        "{label} is not inside a folder allowed by CODEX_INPUT_IMAGE_DIRS."
-    );
+    let real = path
+        .canonicalize()
+        .ok()
+        .filter(|p| within(p))
+        .ok_or_else(refused)?;
     let file = File::open(&real)?;
     let meta = file.metadata()?;
     ensure!(meta.is_file(), "{label} is not a regular file.");
@@ -149,6 +171,33 @@ fn read_host(config: &Config, path: &Path, label: &str) -> Result<Vec<u8>> {
     );
     ensure!(!bytes.is_empty(), "{label} is empty.");
     Ok(bytes)
+}
+
+/// UNC (`\\host\share`, `//host/share`) and device (`\\?\`, `\\.\`) paths.
+fn network_path(spec: &str) -> bool {
+    let mut chars = spec.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('\\' | '/'), Some('\\' | '/'))
+    )
+}
+
+/// Whether `path` sits under `dir` as written, ignoring a verbatim `\\?\`
+/// prefix (canonical Windows paths carry one) and, on Windows, case and slash
+/// direction. Paths with `..` are refused before this is called.
+fn lexically_within(path: &Path, dir: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let s = p.to_string_lossy();
+        let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        let s = if cfg!(windows) {
+            s.replace('/', "\\").to_lowercase()
+        } else {
+            s.to_owned()
+        };
+        s.trim_end_matches(std::path::MAIN_SEPARATOR).to_owned()
+    }
+    let (p, d) = (norm(path), norm(dir));
+    p == d || p.starts_with(&format!("{d}{}", std::path::MAIN_SEPARATOR))
 }
 
 /// The format, decided by decoding the header, never by a file extension.
@@ -276,6 +325,8 @@ mod tests {
             json!(["../outside.png"]),
             json!([outside.to_string_lossy()]),
             json!(vec![format!("data:image/png;base64,{PNG}"); 5]),
+            json!([r"\\attacker\share\x.png"]),
+            json!(["//attacker/share/x.png"]),
             json!("not a list"),
         ] {
             assert!(load(&config, &bad).is_err(), "{bad}");
@@ -298,6 +349,56 @@ mod tests {
                 .unwrap();
             assert!(write(&linked, &images).is_err());
         }
+    }
+
+    // Confined reads need an opened-handle path, which macOS lacks (see
+    // workspace::handle_path), so these run on Windows and Linux only.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn reads_workspace_files_and_allowed_folders_only() {
+        let (temp, mut config) = setup();
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(PNG)
+            .unwrap();
+        fs::create_dir_all(config.root.join("ws/output")).unwrap();
+        fs::write(config.root.join("ws/output/a.png"), &png).unwrap();
+        assert_eq!(load(&config, &json!(["ws/output/a.png"])).unwrap().len(), 1);
+
+        let photos = temp.path().canonicalize().unwrap().join("photos");
+        let private = temp.path().canonicalize().unwrap().join("private");
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&private).unwrap();
+        fs::write(photos.join("p.png"), &png).unwrap();
+        fs::write(private.join("p.png"), &png).unwrap();
+        fs::write(photos.join("fake.png"), b"text").unwrap();
+        config.input_dirs = vec![photos.clone()];
+        assert_eq!(
+            load(&config, &json!([photos.join("p.png").to_string_lossy()]))
+                .unwrap()
+                .len(),
+            1
+        );
+        let outside = load(&config, &json!([private.join("p.png").to_string_lossy()]))
+            .err()
+            .unwrap()
+            .to_string();
+        let missing = load(
+            &config,
+            &json!([private.join("none.png").to_string_lossy()]),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        // Same answer, so a caller cannot probe which files exist.
+        assert_eq!(outside, missing);
+        assert!(load(&config, &json!([photos.join("fake.png").to_string_lossy()])).is_err());
+        assert!(
+            load(
+                &config,
+                &json!([photos.join("../private/p.png").to_string_lossy()])
+            )
+            .is_err()
+        );
     }
 
     #[test]

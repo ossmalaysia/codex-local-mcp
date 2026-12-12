@@ -85,6 +85,16 @@ describe("input_images", () => {
     expect(fs.existsSync(path.join(root, "outside", "notes.txt"))).toBe(false);
   });
 
+  it("gives the same answer for a missing file and one outside the allowed folders", async () => {
+    const secret = path.join(elsewhere, "exists.png");
+    fs.writeFileSync(secret, PNG);
+    const outside = resultText(await generate({ workspace: "probe-1", input_images: [secret] }));
+    const missing = resultText(
+      await generate({ workspace: "probe-2", input_images: [path.join(elsewhere, "missing.png")] }),
+    );
+    expect(outside).toBe(missing);
+  });
+
   it("refuses a link inside an allowed folder that points elsewhere", async () => {
     if (process.platform === "win32") return; // Symlinks need privileges on Windows.
     const secret = path.join(elsewhere, "linked.png");
@@ -94,6 +104,14 @@ describe("input_images", () => {
     const result = await generate({ workspace: "linked", input_images: [link] });
     expect(result.isError).toBe(true);
     expect(fs.existsSync(path.join(root, "linked", "notes.txt"))).toBe(false);
+  });
+
+  it("refuses network and device paths without looking them up", async () => {
+    for (const spec of ["\\\\attacker\\share\\x.png", "//attacker/share/x.png", "\\\\?\\C:\\x.png"]) {
+      const result = await generate({ workspace: "unc", input_images: [spec] });
+      expect(result.isError).toBe(true);
+      expect(resultText(result)).toContain("network and device paths are refused");
+    }
   });
 
   it("refuses a relative path that escapes the root", async () => {

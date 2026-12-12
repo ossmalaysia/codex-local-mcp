@@ -36,7 +36,7 @@ function lockView() {
   $("locked-note").hidden = !running || !settingsPages.includes(page);
   for (const id of settingsPages)
     $(id)
-      .querySelectorAll<HTMLInputElement>("input, select")
+      .querySelectorAll<HTMLInputElement>("input, select, textarea")
       .forEach((field) => (field.disabled = running));
   input("show-prompts").disabled = running;
   $("show-prompts-hint").textContent = running

@@ -123,7 +123,8 @@ label:first-child {
   margin-top: 0;
 }
 input,
-select {
+select,
+textarea {
   width: 100%;
   font: inherit;
   padding: 10px 12px;
@@ -132,6 +133,9 @@ select {
   background: #fff;
   color: #182438;
   min-width: 0;
+}
+textarea {
+  resize: vertical;
 }
 input[readonly] {
   background: #f6f7fb;
@@ -165,6 +169,7 @@ button:hover {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 summary:focus-visible {
   outline: 3px solid #aea2ff;
   outline-offset: 3px;
@@ -394,7 +399,8 @@ legend {
   display: none;
 }
 input:disabled,
-select:disabled {
+select:disabled,
+textarea:disabled {
   background: #f6f7fb;
   color: #65738a;
   cursor: not-allowed;

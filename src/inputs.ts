@@ -78,8 +78,16 @@ async function readInput(spec: string, label: string): Promise<Buffer> {
     throw new InputImageError(`${label}: only base64 image data URLs are accepted.`);
   }
 
+  // Decide from the text alone before touching the filesystem. On Windows,
+  // even resolving a UNC path (\\host\share) makes the computer sign in to
+  // that host, which can leak its credentials, so such paths never reach
+  // realpath or open.
+  if (isNetworkPath(spec)) {
+    throw new InputImageError(`${label}: network and device paths are refused.`);
+  }
   const absolute = path.isAbsolute(spec) ? path.resolve(spec) : path.resolve(config.root, spec);
-  if (await insideRoot(absolute)) {
+  if (within(absolute, config.root)) {
+    // openConfined resolves links and refuses anything that leaves the root.
     const file = await openConfined(absolute).catch((err: unknown) => {
       throw new InputImageError(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     });
@@ -91,14 +99,16 @@ async function readInput(spec: string, label: string): Promise<Buffer> {
   return readHostFile(absolute, label);
 }
 
-/** True when the resolved path is inside the workspace root. */
-async function insideRoot(absolute: string): Promise<boolean> {
-  try {
-    await assertInsideRoot(absolute);
-    return true;
-  } catch {
-    return false;
-  }
+/** UNC (\\host\share, //host/share) and device (\\?\, \\.\) paths. */
+function isNetworkPath(spec: string): boolean {
+  return /^[\\/]{2}/.test(spec);
+}
+
+/** Owner-listed folders as written, absolute and local only. */
+function listedDirs(): string[] {
+  return config.inputImageDirs
+    .filter((dir) => path.isAbsolute(dir) && !isNetworkPath(dir))
+    .map((dir) => path.resolve(dir));
 }
 
 /**
@@ -108,23 +118,30 @@ async function insideRoot(absolute: string): Promise<boolean> {
  * through the handle only.
  */
 async function readHostFile(absolute: string, label: string): Promise<Buffer> {
-  const allowed = await allowedDirs();
-  if (!allowed.length) {
+  const listed = listedDirs();
+  if (!listed.length) {
     throw new InputImageError(
       `${label} is outside the workspace root. Files elsewhere on this computer are off; ` +
         "the owner can allow folders with CODEX_INPUT_IMAGE_DIRS. Otherwise send the image as a " +
         "data URL or use a file inside a workspace.",
     );
   }
+  // One message for "missing" and "not allowed", so a caller cannot use the
+  // difference to learn which paths exist on this computer.
+  const refused = new InputImageError(
+    `${label} is not an existing file inside a folder allowed by CODEX_INPUT_IMAGE_DIRS.`,
+  );
+  // Lexical check first, so a path outside every listed folder is refused
+  // without being looked up at all.
+  if (!listed.some((dir) => within(absolute, dir))) throw refused;
+  const allowed = await allowedDirs(listed);
   let real: string;
   try {
     real = await fs.realpath(absolute);
   } catch {
-    throw new InputImageError(`${label}: file not found.`);
+    throw refused;
   }
-  if (!allowed.some((dir) => within(real, dir))) {
-    throw new InputImageError(`${label} is not inside a folder allowed by CODEX_INPUT_IMAGE_DIRS.`);
-  }
+  if (!allowed.some((dir) => within(real, dir))) throw refused;
   const handle = await fs.open(real, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
   try {
     const opened = await handle.stat({ bigint: true });
@@ -145,10 +162,9 @@ async function readHostFile(absolute: string, label: string): Promise<Buffer> {
 }
 
 /** Owner-listed folders, resolved. A folder that does not exist is skipped. */
-async function allowedDirs(): Promise<string[]> {
+async function allowedDirs(listed: string[]): Promise<string[]> {
   const dirs: string[] = [];
-  for (const dir of config.inputImageDirs) {
-    if (!path.isAbsolute(dir)) continue;
+  for (const dir of listed) {
     try {
       dirs.push(await fs.realpath(dir));
     } catch {
