@@ -111,6 +111,13 @@ fn coding(cmd: &mut Command, settings: &Settings) -> Result<()> {
     if !settings.allowed_orgs.is_empty() {
         cmd.env("CODEX_REPOS_ROOT", crate::settings::repos_root()?);
     }
+    // Unset when empty: the service then reads no images by path.
+    if !settings.input_image_dirs.is_empty() {
+        cmd.env(
+            "CODEX_INPUT_IMAGE_DIRS",
+            std::env::join_paths(&settings.input_image_dirs)?,
+        );
+    }
     Ok(())
 }
 #[derive(Clone)]
@@ -537,6 +544,20 @@ mod tests {
             !vars
                 .iter()
                 .any(|(k, _)| k == "CODEX_ALLOWED_ORGS" || k == "CODEX_REPOS_ROOT")
+        );
+        // Input image folders reach the service as one PATH-style list.
+        let vars = env(&Settings {
+            input_image_dirs: vec!["/photos/a".into(), "/photos/b".into()],
+            ..Default::default()
+        });
+        let dirs = vars
+            .iter()
+            .find(|(k, _)| k == "CODEX_INPUT_IMAGE_DIRS")
+            .and_then(|(_, v)| v.clone())
+            .unwrap();
+        assert_eq!(
+            std::env::split_paths(&dirs).collect::<Vec<_>>(),
+            [Path::new("/photos/a"), Path::new("/photos/b")]
         );
         if std::env::var_os("LOCALAPPDATA").is_some() {
             let vars = env(&Settings {

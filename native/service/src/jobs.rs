@@ -71,6 +71,12 @@ impl Jobs {
             .ok_or_else(|| anyhow::anyhow!("prompt is required"))?;
         ensure!(prompt.len() <= 1_000_000, "Prompt exceeds the byte limit");
         let options = self.options(&args)?;
+        // Read and decode inputs now, so a bad one fails this call, not a job.
+        let inputs = if action == "codex_generate_image" {
+            crate::inputs::load(&self.config, &args["input_images"])?
+        } else {
+            vec![]
+        };
         // The caller's own text, not the service-added image instructions, is
         // what a user can improve. Sent once; the desktop keeps merged fields.
         let mut first = if self.config.activity_prompts {
@@ -86,7 +92,12 @@ impl Jobs {
         let (prompt, open) = if action == "codex_generate_image" {
             (
                 format!(
-                    "Generate an image: {prompt}\nSize: {}.\nQuality: {}.\nOutput format: {}.\nOutput compression: {} of 100.\nBackground: {}.\nTarget file size: {} KB per image.\n{}",
+                    "{}\nSize: {}.\nQuality: {}.\nOutput format: {}.\nOutput compression: {} of 100.\nBackground: {}.\nTarget file size: {} KB per image.\n{}",
+                    if inputs.is_empty() {
+                        format!("Generate an image: {prompt}")
+                    } else {
+                        crate::inputs::edit_lead(prompt, &inputs)
+                    },
                     options.size,
                     options.quality,
                     options.output_format,
@@ -110,7 +121,7 @@ impl Jobs {
         let owner = self.clone();
         let running = job.clone();
         self.spawn(&job, permit, async move {
-            owner.execute(&running, prompt, timeout, open).await
+            owner.execute(&running, prompt, timeout, open, inputs).await
         });
         Ok(job)
     }
@@ -276,6 +287,7 @@ impl Jobs {
         prompt: String,
         timeout: u64,
         open: bool,
+        inputs: Vec<crate::inputs::InputImage>,
     ) -> Result<Value> {
         let key = PathBuf::from(job.workspace.to_string_lossy().to_lowercase());
         let lock = {
@@ -296,7 +308,13 @@ impl Jobs {
         };
         self.phase(job, "preparing");
         let dir = job.workspace.clone();
-        let before = tokio::task::spawn_blocking(move || workspace::snapshot(&dir)).await?;
+        // Inputs are written before the snapshot, so they are never reported
+        // as generated artifacts.
+        let (images, before) = tokio::task::spawn_blocking(move || {
+            let images = crate::inputs::write(&dir, &inputs)?;
+            Ok::<_, anyhow::Error>((images, workspace::snapshot(&dir)))
+        })
+        .await??;
         self.phase(
             job,
             if job.action == "codex_generate_image" {
@@ -309,7 +327,9 @@ impl Jobs {
         let copies = if image { job.options.count.max(1) } else { 1 };
         let mut single = job.options.clone();
         single.count = 1;
-        let run = self.run_all(job, prompt, timeout, copies, &single).await?;
+        let run = self
+            .run_all(job, prompt, timeout, copies, &single, images)
+            .await?;
         self.phase(job, "collecting_files");
         let dir = job.workspace.clone();
         let config = self.config.clone();
@@ -405,6 +425,7 @@ impl Jobs {
         timeout: u64,
         copies: u64,
         options: &crate::task_options::TaskOptions,
+        images: Vec<PathBuf>,
     ) -> Result<Combined> {
         let deadline = Instant::now() + std::time::Duration::from_secs(timeout);
         let mut set = tokio::task::JoinSet::new();
@@ -413,6 +434,7 @@ impl Jobs {
             let job = job.clone();
             let prompt = prompt.clone();
             let options = options.clone();
+            let images = images.clone();
             set.spawn(async move {
                 let permit = tokio::select! {
                     permit = owner.runs.clone().acquire_owned() => permit?,
@@ -428,7 +450,7 @@ impl Jobs {
                 let progress_owner = owner.clone();
                 let progress_job = job.clone();
                 let report = Arc::new(move |event| progress_owner.progress(&progress_job, event));
-                let run = process::run(
+                let run = process::run_with(
                     &owner.config,
                     &job.workspace,
                     prompt,
@@ -436,6 +458,10 @@ impl Jobs {
                     &options,
                     job.cancel.child_token(),
                     report,
+                    &process::Extra {
+                        images,
+                        ..Default::default()
+                    },
                 )
                 .await?;
                 Ok((index, run))
@@ -826,6 +852,8 @@ mod tests {
             repos: root.with_file_name("repos"),
             git: Err("set by the codex_task tests".into()),
             max_patch: 200_000,
+            input_dirs: vec![],
+            max_input_bytes: 20 << 20,
         }
     }
 

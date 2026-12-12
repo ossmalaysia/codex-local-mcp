@@ -127,6 +127,17 @@ export const config = {
   reposRoot: path.resolve(process.env.CODEX_REPOS_ROOT || path.join(os.homedir(), ".codex-mcp", "repos")),
   /** Absolute path to git, resolved like codexBin; see resolveGitBin. */
   gitBin: resolveGitBin(process.env.CODEX_GIT_BIN || "git"),
+  /**
+   * Folders outside the workspace root whose images codex_generate_image may
+   * read as input_images, separated like PATH (";" on Windows). Owner
+   * configuration only, never a tool argument; empty turns such paths off.
+   */
+  inputImageDirs: (process.env.CODEX_INPUT_IMAGE_DIRS || "")
+    .split(path.delimiter)
+    .map((d) => d.trim())
+    .filter(Boolean),
+  /** Largest input image accepted, in decoded bytes. */
+  maxInputImageBytes: num("CODEX_MAX_INPUT_IMAGE_BYTES", 20 * 1024 * 1024),
   /** A patch up to this many characters is inlined; a larger one is linked. */
   maxPatchChars: num("CODEX_MAX_PATCH_CHARS", 200_000),
 };

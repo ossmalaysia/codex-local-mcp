@@ -177,6 +177,7 @@ pub async fn execute(
             },
             env: cache_env(&cache),
             last_message: Some(gitwork::plain(&last_message)),
+            images: vec![],
         };
         let run = process::run_with(
             config,

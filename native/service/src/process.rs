@@ -111,28 +111,8 @@ pub struct Extra {
     pub env: Vec<(String, String)>,
     /// Codex writes its final message here, so nothing parses its log.
     pub last_message: Option<std::path::PathBuf>,
-}
-
-pub async fn run(
-    config: &Config,
-    workspace: &Path,
-    prompt: String,
-    timeout: u64,
-    options: &crate::task_options::TaskOptions,
-    cancel: CancellationToken,
-    report: Arc<dyn Fn(Value) + Send + Sync>,
-) -> Result<Output> {
-    run_with(
-        config,
-        workspace,
-        prompt,
-        timeout,
-        options,
-        cancel,
-        report,
-        &Extra::default(),
-    )
-    .await
+    /// Images attached to the prompt (codex exec --image).
+    pub images: Vec<std::path::PathBuf>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -156,8 +136,14 @@ pub async fn run_with(
     );
     let started = Instant::now();
     let mut cmd = command(&config.bin);
-    cmd.arg("exec")
-        .arg("--cd")
+    cmd.arg("exec");
+    // --image takes several values, so it goes before the other options: the
+    // next option ends its list. Placed last, it would swallow the "-" that
+    // makes Codex read the prompt from stdin.
+    for image in &extra.images {
+        cmd.arg("--image").arg(image);
+    }
+    cmd.arg("--cd")
         .arg(workspace)
         .args(config.sandbox_args_with(extra.read_only, &extra.writable))
         .arg("--skip-git-repo-check");

@@ -266,6 +266,20 @@
             gpt-5.1-codex-mini. Claude can choose only these models. Leave empty
             to allow any model. Restart the connection after saving.
           </p>
+          <label for="input-image-dirs">Input image folders</label
+          ><textarea
+            id="input-image-dirs"
+            rows="2"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="None"
+          ></textarea>
+          <p class="hint">
+            One folder per line, for example C:\Users\you\Pictures. Claude can
+            ask Codex to edit any PNG, JPEG, WebP or GIF image in these folders
+            by its path. Leave empty to allow only uploaded images and images
+            already in a workspace. Restart the connection after saving.
+          </p>
         </div>
         <div class="footer">
           <button class="primary" data-next="accounts">

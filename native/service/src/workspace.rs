@@ -78,7 +78,7 @@ pub fn open(root: &Path, target: &Path) -> Result<(File, PathBuf)> {
 }
 
 #[cfg(windows)]
-fn handle_path(file: &File) -> Result<PathBuf> {
+pub(crate) fn handle_path(file: &File) -> Result<PathBuf> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows::Win32::{
         Foundation::HANDLE,
@@ -97,7 +97,7 @@ fn handle_path(file: &File) -> Result<PathBuf> {
 }
 
 #[cfg(unix)]
-fn handle_path(file: &File) -> Result<PathBuf> {
+pub(crate) fn handle_path(file: &File) -> Result<PathBuf> {
     use std::os::fd::AsRawFd;
     #[cfg(target_os = "linux")]
     return Ok(fs::read_link(format!(
