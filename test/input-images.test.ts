@@ -51,7 +51,10 @@ describe("input_images", () => {
     // Attached with --image, before the other options so "-" stays last.
     const argv: string[] = JSON.parse(/argv: (.*)/.exec(seen)![1]);
     expect(argv[1]).toBe("--image");
-    expect(fs.realpathSync(argv[2])).toBe(fs.realpathSync(path.join(root, "upload", "inputs", name)));
+    // .native expands Windows 8.3 short names (RUNNER~1), which plain realpath keeps.
+    expect(fs.realpathSync.native(argv[2])).toBe(
+      fs.realpathSync.native(path.join(root, "upload", "inputs", name)),
+    );
     expect(argv.at(-1)).toBe("-");
   });
 

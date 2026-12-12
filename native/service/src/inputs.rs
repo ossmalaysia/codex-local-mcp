@@ -364,8 +364,11 @@ mod tests {
         fs::write(config.root.join("ws/output/a.png"), &png).unwrap();
         assert_eq!(load(&config, &json!(["ws/output/a.png"])).unwrap().len(), 1);
 
-        let photos = temp.path().canonicalize().unwrap().join("photos");
-        let private = temp.path().canonicalize().unwrap().join("private");
+        // Paths as a person types them: canonical Windows paths carry a \\?\
+        // prefix, which input_images refuses as a device path.
+        let base = std::path::absolute(temp.path()).unwrap();
+        let photos = base.join("photos");
+        let private = base.join("private");
         fs::create_dir_all(&photos).unwrap();
         fs::create_dir_all(&private).unwrap();
         fs::write(photos.join("p.png"), &png).unwrap();

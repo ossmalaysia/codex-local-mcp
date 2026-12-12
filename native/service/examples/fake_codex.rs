@@ -93,7 +93,7 @@ fn main() {
     if prompt.contains("FAKE_FAILURE") {
         std::process::exit(7);
     }
-    if prompt.contains("Generate an image:") {
+    if prompt.contains("Generate an image:") || prompt.contains("Edit the attached input image") {
         std::fs::create_dir_all(dir.join("output")).unwrap();
         // Parallel runs share the workspace, so each writes its own file.
         let name = format!("output/test-{}.png", std::process::id());
