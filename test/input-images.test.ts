@@ -71,6 +71,16 @@ describe("input_images", () => {
     expect(inputsOf("second")).toHaveLength(1);
   });
 
+  // The Rust service prints canonical Windows paths, so a pasted result path
+  // can carry a verbatim \\?\ drive prefix.
+  it.runIf(process.platform === "win32")("reads a workspace file given as a verbatim drive path", async () => {
+    await generate({ workspace: "verbatim-src" });
+    const printed = "\\\\?\\" + path.join(root, "verbatim-src", "output", "img.png");
+    const result = await generate({ workspace: "verbatim", input_images: [printed] });
+    expect(result.isError, resultText(result)).toBeFalsy();
+    expect(inputsOf("verbatim")).toHaveLength(1);
+  });
+
   it("reads a file inside an owner-allowed folder", async () => {
     const photo = path.join(allowed, "holiday.png");
     fs.writeFileSync(photo, PNG);
@@ -110,7 +120,7 @@ describe("input_images", () => {
   });
 
   it("refuses network and device paths without looking them up", async () => {
-    for (const spec of ["\\\\attacker\\share\\x.png", "//attacker/share/x.png", "\\\\?\\C:\\x.png"]) {
+    for (const spec of ["\\\\attacker\\share\\x.png", "//attacker/share/x.png", "\\\\?\\UNC\\attacker\\share\\x.png", "\\\\.\\C:\\x.png"]) {
       const result = await generate({ workspace: "unc", input_images: [spec] });
       expect(result.isError).toBe(true);
       expect(resultText(result)).toContain("network and device paths are refused");
